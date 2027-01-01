@@ -7,7 +7,7 @@ export default {
   story: 'When you drag a brush across a picture in GIMP, the free painting program, it stamps the same shape over and over. Artists share these little pictures as brush files. A grey brush takes the colour you pick. A colour brush brings its own paint.',
   tip: 'Open the file in GIMP to see a single dab. To make a row of separate stamps, turn up the spacing in the Brushes panel.',
   sources: ['https://developer.gimp.org/core/standards/gbr'],
-  by: 'shoubuxiao45-lab',
+  by: 'mingqian-lab',
 
   read(f, show) {
     f.big()
