@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { load, ROOT } from '../lib/shelf.js'
 import { lookInWorker } from '../lib/open.js'
+import { hexRows } from '../lib/print.js'
 import { checkInWorker } from '../lib/check.js'
 import { unwrap } from '../engine/sample.js'
 
@@ -127,4 +128,49 @@ test('serves AI agents over MCP', async () => {
   assert.match(answers.get(4).result.content[0].text, /00000000 {2}4c 00 00 00/)
   assert.equal(answers.get(5).result.isError, true)
   assert.equal(answers.get(6).error.code, -32601)
+})
+
+test('hex view prints sixteen bytes per row, safely and with a bounded default', () => {
+  const file = path.join(folder, 'hex.bin')
+  const data = Buffer.alloc(513, 0x41)
+  data[0] = 0x1b; data[1] = 0x7f; data[2] = 0xff; data[3] = 0x20
+  writeFileSync(file, data)
+  const rows = (text) => text.split('\n').filter((line) => /^[0-9A-F]{8}  /.test(line))
+  const bounded = run(file, '--hex')
+  assert.equal(bounded.status, 0)
+  assert.equal(rows(bounded.stdout).length, 32)
+  assert.match(rows(bounded.stdout)[0], /^00000000  1B 7F FF 20 (?:41 ){12}.*\.\.\. A{12}$/)
+  assert.match(bounded.stdout, /512 of 513 bytes/)
+  assert.ok(!bounded.stdout.includes('\u001b'))
+  const all = run(file, '--hex', '--all')
+  assert.equal(all.status, 0)
+  assert.equal(rows(all.stdout).length, 33)
+  assert.match(rows(all.stdout).at(-1), /^00000200  41 +A$/)
+  assert.ok(!run(file).stdout.includes('00000000  '))
+  assert.deepEqual(JSON.parse(run(file, '--json', '--hex').stdout), JSON.parse(run(file, '--json').stdout))
+})
+
+test('hex view handles a known reader without changing its explanation', async () => {
+  const file = await sample('quake-pak')
+  const normal = run(file)
+  const hex = run(file, '--hex')
+  assert.equal(hex.status, 0)
+  assert.ok(hex.stdout.startsWith(normal.stdout))
+  assert.match(hex.stdout, /^00000000  50 41 43 4B /m)
+  assert.match(hex.stdout, /PACK/)
+})
+
+
+test('hex colours follow the bytes classified by the worker', async () => {
+  const file = await sample('quake-pak')
+  const bytes = readFileSync(file)
+  const { report } = await lookInWorker({ bytes, name: path.basename(file), size: bytes.length, kind: 'quake-pak', paint: true })
+  const paint = report.layers[0].paint
+  assert.ok(paint instanceof Uint8Array)
+  const first = [...hexRows(bytes, paint, { colour: true })][0]
+  assert.match(first, /\x1b\[38;5;208m50\x1b\[0m/)
+  assert.match(first, /\x1b\[34m4F\x1b\[0m/)
+  assert.match(first, /\x1b\[32m41\x1b\[0m/)
+  assert.equal(first.replace(/\x1b\[[0-9;]*m/g, ''), [...hexRows(bytes, paint)][0])
+  assert.match([...hexRows(new Uint8Array([0xff]), undefined, { colour: true })][0], /\x1b\[37;40mFF\x1b\[0m/)
 })

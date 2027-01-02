@@ -2,10 +2,11 @@
 import { parseArgs } from 'node:util'
 import { readFileSync, existsSync, statSync, writeFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
+import { once } from 'node:events'
 import path from 'node:path'
 import { ids, load, loadAll, KINDS, ROOT } from './lib/shelf.js'
 import { readFile, lookInWorker } from './lib/open.js'
-import { tell, table } from './lib/print.js'
+import { tell, table, hexRows } from './lib/print.js'
 import { save } from './lib/save.js'
 import { wanted } from './lib/wanted.js'
 import { serve } from './lib/mcp.js'
@@ -17,6 +18,7 @@ const HELP = `What's inside this file?
 
   whatsinside photo.xyz             tell what is in it
   whatsinside photo.xyz --bytes     explain every byte too
+  whatsinside photo.xyz --hex       show the first 512 bytes in hex
   whatsinside photo.xyz --save out  save the files, pictures and sounds inside
   whatsinside photo.xyz --json      the same for programs
   whatsinside list                  all kinds of files it can open
@@ -35,7 +37,7 @@ To add a kind of file yourself:
 
 const readArgs = () => parseArgs({
   allowPositionals: true,
-  options: { bytes: { type: 'boolean' }, all: { type: 'boolean' }, json: { type: 'boolean' }, save: { type: 'string' }, as: { type: 'string' }, by: { type: 'string' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' } },
+  options: { bytes: { type: 'boolean' }, hex: { type: 'boolean' }, all: { type: 'boolean' }, json: { type: 'boolean' }, save: { type: 'string' }, as: { type: 'string' }, by: { type: 'string' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' } },
 })
 let args
 try { args = readArgs() } catch (error) {
@@ -116,9 +118,19 @@ try {
     if (options.as && !(await ids()).includes(options.as)) throw new Error(`There is no kind called “${options.as}”. See: whatsinside list`)
     if (!existsSync(first)) throw new Error(`There is no file called ${first}.`)
     if (rest.length) throw new Error('One file at a time, please.')
-    const found = await lookInWorker({ ...(await readFile(first)), kind: options.as })
+    const input = await readFile(first)
+    const found = await lookInWorker({ ...input, kind: options.as, paint: options.hex && !options.json })
     if (options.json) console.log(JSON.stringify(forPrograms(found), null, 2))
     else console.log(tell(found, { bytes: options.bytes, all: options.all }))
+    if (options.hex && !options.json) {
+      const colour = process.stdout.isTTY && !Object.hasOwn(process.env, 'NO_COLOR')
+      console.log('\nHex (where each row starts, its bytes and letters)')
+      for (const row of hexRows(input.bytes, found.report?.layers[0]?.paint, { all: options.all, colour })) {
+        if (!process.stdout.write(row + '\n')) await once(process.stdout, 'drain')
+      }
+      const shown = Math.min(input.bytes.length, options.all ? input.bytes.length : 512)
+      if (shown < input.size) console.log(`Showing ${shown} of ${input.size} bytes.${!options.all && shown < input.bytes.length ? ' Ask for more with --hex --all.' : ''}`)
+    }
     if (options.save && found.report) {
       const written = await save(found.report, options.save)
       console.error(written.length ? `\nSaved ${written.length} ${written.length === 1 ? 'file' : 'files'} to ${options.save}` : '\nThere is nothing in it to save.')
